@@ -144,12 +144,13 @@ Thinking about moving all rendering to the edge.
 | `api_key` | -- | API key for the model provider. Preferred over `pi_auth`. |
 | `pi_auth` | -- | Base64-encoded pi `auth.json`. Fallback when `api_key` is not set. |
 | `pi_model` | `opencode-go/muse-spark-1.3-contributor` | Model in `provider/model-id` format. |
-| `use_dora` | `true` | Enable dora code intelligence. |
-| `dora_version` | `latest` | Dora CLI version tag. |
-| `scip_install` | `bun install -g @sourcegraph/scip-typescript` | SCIP indexer install command. Set to empty string to skip. |
-| `dora_pre_index` | -- | Commands to run after `dora init` but before indexing (e.g. install project deps). |
-| `dora_index_command` | `dora index` | Override the dora index command. |
-| `project_lockfile` | -- | Path to your project lockfile (e.g. `pnpm-lock.yaml`). When set, `node_modules` is cached across runs. |
+| `use_dora` | `true` | Enable dora v3 code intelligence. |
+| `use_github_cache` | `true` | Use GitHub Actions cache (set `false` on self-hosted runners with persistent disks). |
+| `dora_version` | `latest` | Dora CLI release tag (`latest` or specific tag like `v3.0.0`). |
+| `scip_install` | -- | Deprecated (unused in dora v3). |
+| `dora_pre_index` | -- | Deprecated (unused in dora v3). |
+| `dora_index_command` | -- | Deprecated (unused in dora v3). |
+| `project_lockfile` | -- | Deprecated (unused in dora v3). |
 | `system_prompt` | -- | Path to a custom system prompt for PR reviews (relative to repo root). |
 | `review_template` | -- | Path to a custom review output template (relative to repo root). |
 | `extra_prompt` | -- | Additional instructions appended to every review prompt. |
@@ -163,47 +164,20 @@ Either `api_key` or `pi_auth` must be provided. When both are set, `api_key` tak
 
 ## Examples
 
-### Monorepo with pnpm
+### Polyglot repo / monorepo (zero-config dora v3)
+
+Dora v3 supports TypeScript, JavaScript, Rust, Go, Python, Swift, Kotlin, Blood, Astro, SQL, and Markdown out of the box with no `pnpm install`, SCIP indexer, or pre-index setup:
 
 ```yaml
 - uses: butttons/pi-action-runner@main
   with:
     pi_auth: ${{ secrets.PI_AUTH }}
-    project_lockfile: 'pnpm-lock.yaml'
-    dora_pre_index: 'pnpm install --frozen-lockfile'
-```
-
-### Large codebase (increase Node heap for dora indexing)
-
-```yaml
-- uses: butttons/pi-action-runner@main
-  with:
-    api_key: ${{ secrets.ANTHROPIC_KEY }}
-    dora_index_command: 'NODE_OPTIONS="--max-old-space-size=6144" dora index'
-```
-
-### Rust project
-
-```yaml
-- uses: butttons/pi-action-runner@main
-  with:
-    api_key: ${{ secrets.API_KEY }}
-    scip_install: 'cargo install rust-analyzer'
-```
-
-### Python project
-
-```yaml
-- uses: butttons/pi-action-runner@main
-  with:
-    api_key: ${{ secrets.API_KEY }}
-    scip_install: 'pip install scip-python'
-    dora_pre_index: 'pip install -e .'
+    dora_version: 'latest'
 ```
 
 ### Without dora
 
-Uses `git diff`, `grep`, `find`, and direct file reading only. Faster setup, no indexing.
+Uses `git diff`, `grep`, `find`, and direct file reading only.
 
 ```yaml
 - uses: butttons/pi-action-runner@main
@@ -339,13 +313,10 @@ The action caches the following automatically:
 |---|---|
 | Bun binary | Managed by `setup-bun` |
 | Action `node_modules` | Hash of `bun.lock` |
-| dora + scip globals (`~/.bun`) | dora version + scip install command |
-| Dora index (`.dora/`) | Commit SHA -- busted on every new commit |
-| Project `node_modules` | Hash of `project_lockfile` -- only when `project_lockfile` is set |
 | Obsidian vault (`/home/runner/obi-vaults/{vault-name}/`) | Vault repo + commit SHA |
 | pi-kit extensions (`~/.pi/agent/git/github.com/butttons/pi-kit`) | pi-kit commit SHA |
 
-On a warm run (same commit, same deps), only the dora agent itself runs -- all installs and indexing are skipped.
+Dora v3 installs as a ~2 MB native binary to `~/.local/bin/dora` (skipped on self-hosted runners when the pinned version is already installed) and maintains its own incremental cache in `~/.cache/dora/`.
 
 ## How it works
 
@@ -355,9 +326,9 @@ On a warm run (same commit, same deps), only the dora agent itself runs -- all i
    - `pull_request_review_comment` → reads the file, replies to the thread
    - `issues` / `issue_comment` on a plain issue → explores codebase, replies in the issue
    - `discussion` / `discussion_comment` → explores codebase, replies in the discussion
-3. If dora is enabled: installs dora + SCIP indexer (cached), runs `dora init` + `dora index` (cached per commit).
+3. If dora is enabled: downloads the native `dora` v3 binary from GitHub Releases and verifies it with `dora status`.
 4. Loads extensions from `~/.pi/agent/settings.json` if configured (cached by commit SHA).
-5. Runs the pi agent with bash, read, and any extension tools. The agent uses dora commands, extension tools (like `exa_search`), `git diff`, `grep`, `find`, and direct file reading to gather context.
+5. Runs the pi agent with bash, read, bundled `dora` / `obi` skills, and any extension tools. The agent uses dora commands, extension tools (like `exa_search`), `git diff`, `grep`, `find`, and direct file reading to gather context.
 6. Posts the response via the appropriate GitHub API (REST for PRs/issues, GraphQL for discussions).
 
 ## Requirements

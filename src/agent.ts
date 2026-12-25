@@ -69,8 +69,20 @@ function extractFinalResponse({ session }: { session: { getLastAssistantText: ()
   return '';
 }
 
-export function loadDoraSkill({ workingDir }: { workingDir: string }): Skill | null {
-  const skillPath = join(workingDir, '.dora', 'docs', 'SKILL.md');
+export function loadDoraSkill({
+  actionPath,
+  workingDir,
+}: {
+  actionPath: string;
+  workingDir: string;
+}): Skill | null {
+  const bundledDir = join(actionPath, 'skills', 'dora');
+  const bundledPath = join(bundledDir, 'SKILL.md');
+  const legacyDir = join(workingDir, '.dora', 'docs');
+  const legacyPath = join(legacyDir, 'SKILL.md');
+
+  const baseDir = existsSync(bundledPath) ? bundledDir : legacyDir;
+  const skillPath = existsSync(bundledPath) ? bundledPath : legacyPath;
   if (!existsSync(skillPath)) {
     core.warning('Dora SKILL.md not found -- agent will proceed without dora skill guidance');
     return null;
@@ -80,13 +92,13 @@ export function loadDoraSkill({ workingDir }: { workingDir: string }): Skill | n
     description:
       'Query codebase using dora CLI for code intelligence, symbol definitions, dependencies, and architectural analysis',
     filePath: skillPath,
-    baseDir: join(workingDir, '.dora', 'docs'),
+    baseDir,
     sourceInfo: {
       path: skillPath,
       source: 'action',
       scope: 'project',
       origin: 'top-level',
-      baseDir: join(workingDir, '.dora', 'docs'),
+      baseDir,
     },
     disableModelInvocation: false,
   };

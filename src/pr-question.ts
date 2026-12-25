@@ -20,7 +20,10 @@ export async function runPrQuestion({
     }
   } else {
     // PR questions benefit from code intelligence when available.
-    const doraSkill = loadDoraSkill({ workingDir: config.workingDir });
+    const doraSkill = loadDoraSkill({
+      actionPath: config.actionPath,
+      workingDir: config.workingDir,
+    });
     if (doraSkill) {
       skills.push(doraSkill);
       core.info('Loaded dora skill');
