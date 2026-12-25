@@ -16,7 +16,7 @@ inputs:
     required: false
     default: 'opencode-go/muse-spark-1.3-contributor'
   use_dora:
-    description: 'Enable dora code intelligence (install, index, and use dora commands in review)'
+    description: 'Enable dora code intelligence (install and use dora v3 CLI in review)'
     required: false
     default: 'true'
   use_github_cache:
@@ -24,23 +24,23 @@ inputs:
     required: false
     default: 'true'
   dora_version:
-    description: 'Dora CLI version (latest or specific tag)'
+    description: 'Dora CLI release tag (latest or specific tag like v3.0.0-rc.1)'
     required: false
     default: 'latest'
   scip_install:
-    description: 'Command to install the SCIP indexer. Set to empty string to skip.'
+    description: 'Deprecated (unused in dora v3).'
     required: false
-    default: 'bun install -g @sourcegraph/scip-typescript'
+    default: ''
   dora_pre_index:
-    description: 'Commands to run after dora init but before dora index (e.g. install project deps)'
+    description: 'Deprecated (unused in dora v3).'
     required: false
     default: ''
   dora_index_command:
-    description: 'Override the dora index command'
+    description: 'Deprecated (unused in dora v3).'
     required: false
-    default: 'dora index'
+    default: ''
   project_lockfile:
-    description: 'Path to your project lockfile (e.g. pnpm-lock.yaml, bun.lock). When set, node_modules is cached keyed on this file so dora_pre_index installs are skipped on cache hit.'
+    description: 'Deprecated (unused in dora v3).'
     required: false
     default: ''
   system_prompt:
@@ -141,33 +141,53 @@ runs:
         cd ${{ github.action_path }}
         bun install --frozen-lockfile
 
-    - name: Restore dora + scip cache
-      if: inputs.use_dora == 'true' && inputs.use_github_cache == 'true'
-      id: cache-dora
-      uses: actions/cache@v6.1.0
-      with:
-        path: ~/.bun
-        key: pi-dora-${{ runner.os }}-${{ inputs.dora_version }}-${{ inputs.scip_install }}
-
     - name: Install dora
-      if: inputs.use_dora == 'true' && steps.cache-dora.outputs.cache-hit != 'true'
+      if: inputs.use_dora == 'true'
       shell: bash
       run: |
-        if [ "${{ inputs.dora_version }}" = "latest" ]; then
-          bun add -g @butttons/dora
+        set -euo pipefail
+        INSTALL_DIR="$HOME/.local/bin"
+        mkdir -p "$INSTALL_DIR"
+        echo "$INSTALL_DIR" >> "$GITHUB_PATH"
+
+        VERSION="${{ inputs.dora_version }}"
+        if [ "$VERSION" != "latest" ]; then
+          case "$VERSION" in
+            v*) TAG="$VERSION" ;;
+            *) TAG="v${VERSION}" ;;
+          esac
+          EXPECTED="dora ${TAG#v}"
+          if [ -x "$INSTALL_DIR/dora" ] && [ "$("$INSTALL_DIR/dora" --version 2>/dev/null || true)" = "$EXPECTED" ]; then
+            echo "dora already installed: $EXPECTED"
+            exit 0
+          fi
+          URL_BASE="https://github.com/butttons/dora/releases/download/${TAG}"
         else
-          bun add -g @butttons/dora@${{ inputs.dora_version }}
+          URL_BASE="https://github.com/butttons/dora/releases/latest/download"
         fi
 
-    - name: Install SCIP indexer
-      if: inputs.use_dora == 'true' && inputs.scip_install != '' && steps.cache-dora.outputs.cache-hit != 'true'
-      shell: bash
-      run: ${{ inputs.scip_install }}
+        case "$(uname -s):$(uname -m)" in
+          Darwin:arm64|Darwin:aarch64) ASSET="dora-darwin-arm64" ;;
+          Linux:x86_64|Linux:amd64) ASSET="dora-linux-x64" ;;
+          Linux:aarch64|Linux:arm64) ASSET="dora-linux-arm64" ;;
+          *) echo "Unsupported platform for dora: $(uname -s) $(uname -m)" >&2; exit 1 ;;
+        esac
+
+        TMP="$INSTALL_DIR/.dora.tmp.$$"
+        trap 'rm -f "$TMP"' EXIT
+        echo "Downloading ${URL_BASE}/${ASSET}..."
+        curl -fsSL "${URL_BASE}/${ASSET}" -o "$TMP"
+        chmod +x "$TMP"
+        mv "$TMP" "$INSTALL_DIR/dora"
+        trap - EXIT
 
     - name: Verify dora
       if: inputs.use_dora == 'true'
       shell: bash
-      run: dora --version
+      run: |
+        which dora
+        dora --version
+        dora status
 
     - name: Setup pi auth
       if: inputs.api_key == '' && inputs.pi_auth != ''
@@ -176,39 +196,6 @@ runs:
         mkdir -p ~/.pi/agent
         echo "${{ inputs.pi_auth }}" | base64 -d > ~/.pi/agent/auth.json
         chmod 600 ~/.pi/agent/auth.json
-
-    - name: Initialize dora
-      if: inputs.use_dora == 'true'
-      shell: bash
-      run: dora init
-
-    - name: Restore dora index cache
-      if: inputs.use_dora == 'true' && inputs.use_github_cache == 'true'
-      id: cache-dora-index
-      uses: actions/cache@v6.1.0
-      with:
-        path: .dora
-        key: pi-dora-index-${{ runner.os }}-${{ github.sha }}
-
-    - name: Restore project node_modules cache
-      if: inputs.use_dora == 'true' && inputs.project_lockfile != '' && steps.cache-dora-index.outputs.cache-hit != 'true' && inputs.use_github_cache == 'true'
-      id: cache-project-deps
-      uses: actions/cache@v6.1.0
-      with:
-        path: node_modules
-        key: pi-project-deps-${{ runner.os }}-${{ hashFiles(inputs.project_lockfile) }}
-
-    - name: Pre-index setup
-      if: inputs.use_dora == 'true' && inputs.dora_pre_index != '' && steps.cache-dora-index.outputs.cache-hit != 'true' && steps.cache-project-deps.outputs.cache-hit != 'true'
-      shell: bash
-      run: ${{ inputs.dora_pre_index }}
-
-    - name: Build dora index
-      if: inputs.use_dora == 'true' && steps.cache-dora-index.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        ${{ inputs.dora_index_command }}
-        dora status
 
     - name: Get vault commit SHA
       if: inputs.obsidian_vault_repo != ''

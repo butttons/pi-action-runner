@@ -25,7 +25,10 @@ export async function runReview({ config }: { config: ReviewConfig }): Promise<s
 
   const skills = [];
   if (config.useDora) {
-    const doraSkill = loadDoraSkill({ workingDir: config.workingDir });
+    const doraSkill = loadDoraSkill({
+      actionPath: config.actionPath,
+      workingDir: config.workingDir,
+    });
     if (doraSkill) {
       skills.push(doraSkill);
       core.info('Loaded dora skill');
